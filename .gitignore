@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+EBOOT.PBP
+PARAM.SFO
+*.PAK
+*.elf
+*.prx
