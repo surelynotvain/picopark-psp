@@ -144,6 +144,7 @@ static uint32_t map_tex[512 * 272] __attribute__((aligned(64)));
 
 static void raster_map(void)
 {
+    vcpe_gfx_gpu_wait();   /* VCPE pipeline: the GE may still read last frame's texture */
     static int16_t sx0[2600], sy0[2600], sx1[2600], sy1[2600];
     static uint32_t col[2600];
     static int16_t row_list[2600];
@@ -183,6 +184,7 @@ static void raster_map(void)
 
 static void draw_map_tex(void)
 {
+    vcpe_gfx_flush();      /* VCPE batching: send the queued engine draws before the raw sceGu calls */
     vcpe_blend(0);
     sceGuTexMode(GU_PSM_8888, 0, 0, 0);
     sceGuTexImage(0, 512, 512, 512, map_tex);
@@ -191,6 +193,7 @@ static void draw_map_tex(void)
     vcpe_quad(0, 0, 480, 272, 0, 0, 480, 272, 0xFFFFFFFFu);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);    /* back to what the sprites expect */
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    vcpe_unbind();         /* the engine's page cache must bind its own texture again */
     vcpe_gfx_state_reset();
 }
 #endif

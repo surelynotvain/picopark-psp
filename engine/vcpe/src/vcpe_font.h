@@ -7,7 +7,9 @@
 typedef struct { uint32_t cp; uint16_t u, v; uint8_t w, h; int8_t xoff, yoff; uint8_t adv; } VcpeGlyph;
 typedef struct { int page; int height; int nglyphs; const VcpeGlyph *glyphs; } VcpeFont;   /* glyphs sorted by cp */
 
-int vcpe_utf8_len(const char *s);                                             /* characters */
+int vcpe_utf8_len(const char *s);
+/* Return wrapped line count; ends receives byte offsets, one per line. Hard-wraps long words on UTF-8 boundaries. */
+int vcpe_font_wrap(const VcpeFont *f,const char *s,float max_width,float scale,unsigned *starts,unsigned *ends,int capacity);                                             /* characters */
 float vcpe_font_width(const VcpeFont *f, const char *s, int max_chars, float scale);
 void vcpe_font_draw(const VcpeFont *f, float x, float y, const char *s, int max_chars, uint32_t color, float scale);
 /* centred lines ('\n' separated) around (cx, cy) */

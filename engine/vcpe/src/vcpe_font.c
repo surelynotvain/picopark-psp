@@ -1,11 +1,18 @@
 /* VCPE text drawing (see vcpe_font.h). */
+
+/* Bitmap fonts baked on the PC from TTF/OTF files (tools/vcpe_font.py): every glyph is a rectangle on one texture
+ * page, with its offset from the pen and its advance. Glyphs are sorted by codepoint, so lookups are binary searches.
+ * Text is drawn in "white" mode (vcpe_tex_white): the texture gives the shape, the vertex colour the colour. A
+ * character limit (max_chars) supports typewriter-style text that appears letter by letter. */
 #include <string.h>
+#include <math.h>
 #include <pspgu.h>
 #include <pspgum.h>
 #include "vcpe_gfx.h"
 #include "vcpe_3d.h"
 #include "vcpe_font.h"
 
+/* Decode one UTF-8 character (1 to 4 bytes) and advance the pointer. */
 static uint32_t next_cp(const char **ps)
 {
     const unsigned char *s = (const unsigned char *)*ps;
@@ -38,6 +45,7 @@ static const VcpeGlyph *glyph(const VcpeFont *f, uint32_t cp)
     return 0;
 }
 
+/* Width of one line, stopping at '\n' or when the character limit runs out (*left < 0 = no limit). */
 static float line_width(const VcpeFont *f, const char *s, int *left, float scale)
 {
     float w = 0;
@@ -55,6 +63,7 @@ float vcpe_font_width(const VcpeFont *f, const char *s, int max_chars, float sca
     return line_width(f, s, &left, scale);
 }
 
+/* Draw one line, one quad per visible glyph; characters past the limit are skipped but still consumed. */
 static const char *draw_line(const VcpeFont *f, float x, float y, const char *s, int *left, uint32_t color, float scale)
 {
     while (*s && *s != '\n') {
@@ -102,17 +111,22 @@ void vcpe_font_draw_centered(const VcpeFont *f, float cx, float cy, const char *
     vcpe_tex_white(0);
 }
 
+/* Text placed in the 3D scene by a matrix (signs, labels): the glyph quads become pairs of triangles in a temporary
+ * vertex block, with texture coordinates normalised to 0..1 as 3D drawing expects, drawn with depth test on but
+ * without writing depth. */
 void vcpe_font_draw3d(const VcpeFont *f, const float m[16], const char *s, float size, uint32_t color, int align)
 {
     int nchars = vcpe_utf8_len(s);
-    if (!nchars || !vcpe_bind_page(f->page))
+    if (!nchars)
         return;
     int lines = 1;
     for (const char *p = s; *p; p++) lines += *p == '\n';
     int pw, ph;
     vcpe_page_size(f->page, &pw, &ph);
     float su = 1.0f / pw, sv = 1.0f / ph;   /* 3D drawing takes normalised texture coordinates */
-    VcpeVtx *v = sceGuGetMemory(sizeof(VcpeVtx) * 6 * nchars);
+    VcpeVtx *v = vcpe_gfx_mem(sizeof(VcpeVtx) * 6 * nchars);
+    if (!v)
+        return;
     int n = 0;
     float y = lines * f->height * 0.5f;           /* top of the first line, in baked pixels (y up) */
     const char *p = s;
@@ -138,6 +152,12 @@ void vcpe_font_draw3d(const VcpeFont *f, const float m[16], const char *s, float
         y -= f->height;
     }
     if (!n) return;
+    /* Transient label vertices need current-string bounds, not a stale cache keyed by a reused GU buffer. */
+    if(!vcpe_3d_visible_points(v,(uint32_t)n,m)) {
+        vcpe_stat_culled++;vcpe_stat_cull_tris+=n/3;return;
+    }
+    if(!vcpe_bind_page(f->page))return;
+    vcpe_gfx_flush();
     vcpe_3d_model(m);
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
@@ -150,4 +170,40 @@ void vcpe_font_draw3d(const VcpeFont *f, const float m[16], const char *s, float
     sceGuDepthMask(GU_FALSE);
     sceGuDisable(GU_BLEND);
     vcpe_3d_model(0);
+}
+
+/* UTF-8 byte-offset line breaking, no allocation. Capacity may be smaller than the returned line count. */
+/* Finite check by the IEEE bits: isfinite may be optimized away under -ffast-math (see vcpe_cull.c). */
+static int finite_bits(float x)
+{
+    uint32_t u;
+    memcpy(&u, &x, sizeof u);
+    return (u & 0x7F800000u) != 0x7F800000u;
+}
+
+int vcpe_font_wrap(const VcpeFont *f,const char *s,float maxw,float scale,unsigned *starts,unsigned *ends,int cap)
+{
+    if(!f||!s||!finite_bits(maxw)||maxw<=0||!finite_bits(scale)||scale<=0||cap<0||(cap&&(!ends||!starts)))return -1;
+    int lines=0;const char *base=s;
+    while(*s) {
+        const char *start=s,*p=s,*last_space=0;float width=0,space_width=0;
+        while(*p && *p!='\n') {
+            const char *before=p;uint32_t cp=next_cp(&p);const VcpeGlyph *g=glyph(f,cp);float adv=g?g->adv*scale:0;
+            if(width+adv>maxw && p>start) {
+                if(last_space && last_space>start) { p=last_space; width=space_width; }
+                else p=before;
+                break;
+            }
+            width+=adv;
+            if(cp==' '||cp=='\t') { last_space=before;space_width=width-adv; }
+        }
+        if(p==start && *p && *p!='\n') { const char *q=p;next_cp(&q);p=q; }
+        if(lines<cap) { starts[lines]=(unsigned)(start-base);ends[lines]=(unsigned)(p-base); }lines++;
+        s=p;
+        while(*s==' '||*s=='\t')s++;
+        if(*s=='\n')s++;
+    }
+    if(lines==0) { if(cap)starts[0]=ends[0]=0;return 1; }
+    if(s>base && s[-1]=='\n') { if(lines<cap)starts[lines]=ends[lines]=(unsigned)(s-base);lines++; }
+    return lines;
 }

@@ -1,22 +1,43 @@
 /* PICO PARK Classic Edition for PSP: two players sharing the controls.
  * P1 blue: square/circle, triangle jump/enter, cross down.
- * P2 red: d-pad, up jump/enter. START pauses. */
+ * P2 red: d-pad, up jump/enter. START pauses. SELECT (held) shows the VCPE performance overlay.
+ * Vain's C Portable Engine 5.6: the boot load sits behind the standard VCPE loading screen. Every stage is resident
+ * (217 KB of textures and the sound effects, read at boot), so a stage switch reads nothing and needs no loader. */
 #include <pspkernel.h>
 #include <pspctrl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
 #include "vcpe.h"
 #include "vcpe_input.h"
+#include "vcpe_load.h"
+#include "vcpe_mem.h"
+#include "vcpe_hud.h"
 #include "pp.h"
 
 PSP_MODULE_INFO("PICO PARK", PSP_MODULE_USER, 0, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-1024);
 
-#define GAME_VERSION "0.11 (two players)"
+#define GAME_VERSION "0.12 (two players)"
+#define FAIL_TITLE "PICO PARK could not start"
+#define SAME_BUILD "Copy EBOOT.PBP, GAME.PAK and MUSIC.PAK again, all three from the same download."
 #define VOICES 12
+
+/* start-up and status lines: on stdout (the emulator log) and in PICOPARK.LOG next to the EBOOT, where the
+ * engine's own lines (loader, fatal errors) land too */
+static void logmsg(const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    printf("%s\n", buf);
+    vcpe_log("%s", buf);
+}
 
 /* raw PSP buttons this frame, as our bits */
 enum { B_UP = 1, B_DOWN = 2, B_LEFT = 4, B_RIGHT = 8, B_CROSS = 16, B_CIRCLE = 32, B_SQUARE = 64, B_TRIANGLE = 128,
@@ -415,24 +436,76 @@ static void draw_fps(void)              /* hold SELECT: frame rate and frame tim
 }
 #endif
 
-/* ------------------------------------------------------------------ main */
-int main(int argc, char *argv[])
+/* ------------------------------------------------------------------ start-up checks */
+/* MUSIC.PAK has no header: it must be there and have the size this EBOOT was built with (tools/pack.py) */
+static void check_music(void)
 {
-    vcpe_sys_init(argc, argv);
+    char p[300], msg[400];
+    vcpe_require_file("MUSIC.PAK", FAIL_TITLE, SAME_BUILD);
+    vcpe_path(p, sizeof p, "MUSIC.PAK");
+    SceUID fd = sceIoOpen(p, PSP_O_RDONLY, 0);
+    int size = fd >= 0 ? sceIoLseek32(fd, 0, PSP_SEEK_END) : -1;
+    if (fd >= 0)
+        sceIoClose(fd);
+    if (size != (int)MUSIC_SIZE) {
+        snprintf(msg, sizeof msg, "MUSIC.PAK does not match this EBOOT.PBP: it has %d bytes, this version needs %u "
+                 "(an incomplete copy, or a file from another version).\n\n" SAME_BUILD, size, (unsigned)MUSIC_SIZE);
+        vcpe_fatal(FAIL_TITLE, msg);
+    }
+}
+
+/* boot: GAME.PAK (checked against this build), all sprite pages and sound effects, behind the standard VCPE loading
+ * screen with its startup animation. It appears only if the load takes longer than the engine's 150 ms. */
+static void boot_load(void)
+{
     char p[300];
-    vcpe_path(p, sizeof p, "GAME.PAK");
-    vcpe_gfx_tables(g_pages, g_bundles, 1);
-    vcpe_gfx_init();
-    if (vcpe_pak_open(p) < 0 || vcpe_bundle_load(0) < 0)
-        vcpe_fatal("PICO PARK could not start", "GAME.PAK is missing or could not be read. Copy EBOOT.PBP, GAME.PAK and "
-                   "MUSIC.PAK from the same build into one folder under PSP/GAME.");
+    vcpe_loading_boot_anim(1);
+    vcpe_loading_begin(g_bundles[0].size + SFX_SIZE);
+    int st = vcpe_step_begin("Checking GAME.PAK and MUSIC.PAK");
+    vcpe_pak_open_checked("GAME.PAK", FAIL_TITLE, "PPPK", PAK_SIZE, PAK_STAMP);
+    check_music();
+    vcpe_step_end(st, 1);
+    if (vcpe_bundle_load(0) < 0) {
+        snprintf(p, sizeof p, "The pictures in GAME.PAK could not be read (free memory: %d KB). The memory stick may "
+                 "have read errors, or a plugin may be using memory: try again with plugins off.", vcpe_heap_kb());
+        vcpe_fatal(FAIL_TITLE, p);
+    }
+    st = vcpe_step_begin("Loading %d sound effects", NUM_SFX);
     vcpe_path(p, sizeof p, "MUSIC.PAK");
     vcpe_audio_init(p, VOICES, SFX_OFF, SFX_SIZE, g_sfx, NUM_SFX, g_music);
     vcpe_sfx_gain(256);
     vcpe_music_gain(200);
+    vcpe_step_end(st, 1);
     save_load();
+    vcpe_loading_end();
+    vcpe_loading_boot_anim(0);
+}
+
+/* ------------------------------------------------------------------ main */
+int main(int argc, char *argv[])
+{
+    vcpe_sys_init(argc, argv);
+    int small = vcpe_mem_32mb();   /* measure the heap before anything is allocated */
+    vcpe_log_open("PICOPARK.LOG");
     static const VcpeTestHooks hooks = {btn_from, test_command, 0, 0, 0};
-    vcpe_test_load(&hooks);
+    vcpe_test_load(&hooks);        /* before the boot load: test runs show its loading screen and snap it */
+    logmsg("[pp] PICO PARK PSP %s, VCPE %s, %s, heap %d KB", GAME_VERSION, VCPE_VERSION,
+           small ? "32 MB (PSP-1000)" : "64 MB", vcpe_heap_kb());
+    vcpe_gfx_tables(g_pages, g_bundles, 1);
+    vcpe_gfx_init();
+    vcpe_gfx_pipeline(1);          /* the GE draws a frame while the next one updates */
+    vcpe_gfx_batch(1);             /* consecutive fills and quads go out as one draw */
+    if (vcpe_autotest)
+        vcpe_loading_show_after(0);
+    boot_load();
+    if (vcpe_autotest) {
+        char mr[200];
+        vcpe_mem_report(mr, sizeof mr, "boot");
+        logmsg("[pp] boot loaded, loading screen frames %d, %s", vcpe_loading_shown(), mr);
+        if (vcpe_loading_shown())
+            vcpe_test_snap("BOOT");
+        vcpe_loading_show_after(150);
+    }
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     music(MUS_BGM);
@@ -447,6 +520,7 @@ int main(int argc, char *argv[])
         if (dt > 0.1f) dt = 0.1f;
         last = now;
         st_t += dt;
+        vcpe_perf_update_begin();
         music_duck_update(dt);
         if (test_stage >= 0) { start_stage(test_stage); test_stage = -1; }
 
@@ -520,8 +594,11 @@ int main(int argc, char *argv[])
             }
             break;
         }
+        vcpe_perf_update_end();
 
         vcpe_gfx_begin(0xFF000000);
+        vcpe_filter(0);   /* linear, as the sprites are drawn in the original: the loading screen and the SELECT
+                           * overlay leave the GE on nearest, and the engine only forgets its cached filter */
         switch (state) {
 #ifdef PP_ALT
         case ST_TITLE: draw_title_alt(); break;
@@ -537,6 +614,9 @@ int main(int argc, char *argv[])
 #ifdef PP_ALT
         show_fps = (held & B_SELECT) != 0;
         if (show_fps) draw_fps();
+#else
+        if (held & B_SELECT)
+            vcpe_hud_perf();   /* hold SELECT: frame rate, update and draw times, free memory (read off real hardware) */
 #endif
         vcpe_gfx_end();
 #ifdef PP_ALT
@@ -554,10 +634,16 @@ int main(int argc, char *argv[])
             }
             printf("\n");
         }
+        if (vcpe_autotest && frame % 600 == 0) {
+            char pl[200];
+            vcpe_perf_line(pl, sizeof pl);
+            logmsg("[pp] perf f%d %s", frame, pl);
+        }
         vcpe_test_frame_end();
     }
     vcpe_audio_shutdown();
     vcpe_gfx_shutdown();
+    vcpe_log_close();
     sceKernelExitGame();
     return 0;
 }

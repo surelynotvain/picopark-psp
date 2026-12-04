@@ -2,13 +2,14 @@ TARGET := picopark
 GEN := build/gen
 OBJS := src/main.o src/world.o src/puzzle.o src/render.o $(GEN)/ppdata.o
 
-# Vain's C Portable Engine 3.0 (the modules in vcpe/src)
+# Vain's C Portable Engine 5.6 (the modules in vcpe/src; vcpe_font needs vcpe_3d, which needs vcpe_cull and vcpe_lod)
 VCPE ?= vcpe
-VCPE_MODULES := vcpe_sys vcpe_pak vcpe_audio vcpe_test vcpe_gfx vcpe_3d vcpe_font
+VCPE_MODULES := vcpe_sys vcpe_pak vcpe_audio vcpe_test vcpe_gfx vcpe_font vcpe_hud vcpe_math vcpe_load vcpe_mem vcpe_log \
+                vcpe_3d vcpe_cull vcpe_lod
 OBJS += $(addprefix vcpe_obj/,$(addsuffix .o,$(VCPE_MODULES)))
 
 INCDIR := src $(GEN) $(VCPE)/src
-CFLAGS := -O2 -G0 -Wall -Wextra -Wno-unused-parameter -ffast-math -fno-strict-aliasing -MMD -MP
+CFLAGS := -O2 -G0 -Wall -Wextra -Wno-unused-parameter -ffast-math -fno-strict-aliasing -DVCPE_LOAD_BOOT_ANIM -MMD -MP
 ASFLAGS := $(CFLAGS)
 LIBS := -lpspgum -lpspgu -lpspaudio -lpspctrl -lpsppower -lm
 
