@@ -9,7 +9,7 @@
 
 All 22 stages of the Classic Edition are in: the 20 levels, the battle stage and the endless puzzle.
 
-> **Honest note:** this is **playtest 0.12**, a work in progress. Every level can be finished, and the level logic was checked against the original game's code, but it has **not been tested on a real PSP yet**, only in PPSSPP. Level 21 (the battle stage) has not been re-checked yet. Please [report](https://github.com/surelynotvain/picopark-psp/issues) anything that plays differently from the PC game.
+> **Honest note:** this is **playtest 0.12**, a work in progress. Every level can be finished, the level logic was checked against the original game's code, and 0.12 **works on a real PSP-3004**. Level 21 (the battle stage) has not been re-checked yet. Please [report](https://github.com/surelynotvain/picopark-psp/issues) anything that plays differently from the PC game.
 
 > **Important:** this is an unofficial fan project. It is not affiliated with or endorsed by TECOPARK or Sony.
 
@@ -95,12 +95,13 @@ For PSP Go internal storage, copy the folder to `ef0:/PSP/GAME/PICOPARK/` instea
 
 | Model | Status |
 |---|---|
-| PSP-2000 / 3000 / Street | Should work, not tested on real hardware yet |
+| PSP-3000 | Works: 0.12 tested on a PSP-3004 |
+| PSP-2000 / Street | Should work (same 64 MB and CPU as the PSP-3000), not tested yet |
 | PSP Go | Should work, not tested yet |
 | PSP-1000 | Should work since 0.12 (tested in the emulator's PSP-1000 memory mode only) |
 | PPSSPP | Works: every level was played through in PPSSPP |
 
-If you try it on a real PSP, please say how it went: your model, your custom firmware, and the numbers from the SELECT overlay on a busy level (breakout, the seesaw or the puzzles).
+If you try it on another model, please say how it went: your model, your custom firmware, and the numbers from the SELECT overlay on a busy level (breakout, the seesaw or the puzzles).
 
 ## Troubleshooting
 
